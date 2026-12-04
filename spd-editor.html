@@ -135,7 +135,7 @@
       <a class="helplink" id="lnkGuide" href="#" target="_blank" rel="noopener noreferrer" title="SPDの解説・書き方">&#x1F4D6;</a>
       <a class="helplink" id="lnkPattern" href="#" target="_blank" rel="noopener noreferrer" title="SPDの記述パターン">&#x1F4A1;</a>
     </div>
-    <h1>SPD Editor<span class="ver">ver. 1.31.0</span></h1>
+    <h1>SPD Editor<span class="ver">ver. 1.31.1</span></h1>
   </div>
 </div>
 
@@ -515,10 +515,11 @@ function applyTool(id, e){
     caret.slot = 0;
     flush(id);
     logOp("sym", { s: id, x, y });
-    /* 括弧記号は中身を追記しやすいよう、カーソルを括弧の中央へ置く（v1.21.0）。
-       前半の文字幅を半角単位で数え、マスとスロットに直す（全角＝2、半角＝1） */
-    if (BRACKET_SYMBOLS.includes(id)){
-      const units = [...id].slice(0, id.length / 2).reduce((n, ch) => n + (isHalf(ch) ? 1 : 2), 0);
+    /* 括弧記号は中身を追記しやすいよう、カーソルを括弧の中央へ置く（v1.21.0。◇─switch() は () の中・v1.31.1）。
+       前の文字幅を半角単位で数え、マスとスロットに直す（全角＝2、半角＝1） */
+    const inner = innerCaretOffset(id);
+    if (inner !== null){
+      const units = [...id].slice(0, inner).reduce((n, ch) => n + (isHalf(ch) ? 1 : 2), 0);
       const cx = x + Math.floor(units / 2);
       if (cx < COLS) setCaret(cx, y, units % 2);
     }
@@ -528,6 +529,14 @@ function applyTool(id, e){
   }
 
   updateInfo();
+}
+
+/* 置いたあとカーソルを中に置く記号なら、その前の文字数を返す（それ以外は null）。
+   括弧記号は括弧の中央（v1.21.0）、◇─switch() は () の中（v1.31.1） */
+function innerCaretOffset(id){
+  if (BRACKET_SYMBOLS.includes(id)) return id.length / 2;
+  if (id === "◇─switch()") return id.length - 1;
+  return null;
 }
 
 /* 記号・罫線を文字入力欄（#cap）のカーソル位置へ挿入する。
@@ -541,7 +550,8 @@ function insertIntoCap(str){
   capIn.del += [...el.value.slice(s, t)].length; // 選択して置き換えた分
   el.value = el.value.slice(0, s) + str + el.value.slice(t);
   // 括弧記号はカーソルを括弧の中央へ（v1.21.0）
-  const pos = s + (BRACKET_SYMBOLS.includes(str) ? str.length / 2 : str.length);
+  const inner = innerCaretOffset(str);
+  const pos = s + (inner !== null ? inner : str.length);
   el.focus();
   el.setSelectionRange(pos, pos);
 }
