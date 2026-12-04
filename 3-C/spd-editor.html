@@ -135,7 +135,7 @@
       <a class="helplink" id="lnkGuide" href="#" target="_blank" rel="noopener noreferrer" title="SPDの解説・書き方">&#x1F4D6;</a>
       <a class="helplink" id="lnkPattern" href="#" target="_blank" rel="noopener noreferrer" title="SPDの記述パターン">&#x1F4A1;</a>
     </div>
-    <h1>SPD Editor<span class="ver">ver. 1.30.0</span></h1>
+    <h1>SPD Editor<span class="ver">ver. 1.31.0</span></h1>
   </div>
 </div>
 
@@ -356,6 +356,7 @@ function renderToolbox(){
     else if (id === "__copy")  { b.textContent = "Export"; b.title = "SPDをクリップボードへエクスポート（コメント付き・行頭や前後の余白は詰める）。範囲選択中はその部分だけをExport。Shift+クリックでコメント記号なし・余白もそのままExport。JavaSE・Spring では Alt+クリックで全行の行頭に「#」を付けてExport（application.properties 用）"; }
     else if (id === "__paste") { b.textContent = "Import"; b.title = "クリップボードからSPDをインポート（/* */・\"\"\"・<!--/* */--> の囲み記号と、JavaSE・Spring では行頭の # を取り除く）。Shift+クリックでカーソル位置に部分Import（既存は消さず矩形を上書き）"; }
     else if (id === "__clear") { b.textContent = "全消去"; b.title = "全消去（グリッド全体を空にする）"; }
+    else if (id === "※")    { b.textContent = id; b.title = "注記（置いたあと続けて文字を入力できる）"; }
     else if (id === "←")    { b.textContent = id; b.title = "代入"; }
     else if (id === "→")    { b.textContent = id; b.title = currentLang === "thymeleaf" ? "送信先・移動先" : "送る"; }
     else if (id === "⇒")    { b.textContent = id; b.title = "入力"; }
@@ -494,11 +495,11 @@ function applyTool(id, e){
     data[key(x, y)] = id;
     refreshColumn(x);
     logOp("sym", { s: id, x, y });
-    /* │ は連続描画しやすいよう1つ下へ。─ は1つ右へ進めて文字入力モードへ
-       （ラベルを続けて打てる。ESCで入力破棄＝既存のテキストモードESC処理） */
+    /* │ は連続描画しやすいよう1つ下へ。─・※ は1つ右へ進めて文字入力モードへ
+       （ラベル・注記を続けて打てる。ESCで入力破棄＝既存のテキストモードESC処理） */
     if (id === "│"){
       setCaret(x, Math.min(ROWS - 1, y + 1), 0);
-    } else if (id === "─"){
+    } else if (id === "─" || id === "※"){
       setCaret(Math.min(COLS - 1, x + 1), y, 0);
       current = "__text";
       textRunInfo = null;
