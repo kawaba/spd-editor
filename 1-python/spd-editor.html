@@ -135,7 +135,7 @@
       <a class="helplink" id="lnkGuide" href="#" target="_blank" rel="noopener noreferrer" title="SPDの解説・書き方">&#x1F4D6;</a>
       <a class="helplink" id="lnkPattern" href="#" target="_blank" rel="noopener noreferrer" title="SPDの記述パターン">&#x1F4A1;</a>
     </div>
-    <h1>SPD Editor<span class="ver">ver. 1.31.1</span></h1>
+    <h1>SPD Editor<span class="ver">ver. 1.31.2</span></h1>
   </div>
 </div>
 
@@ -1496,16 +1496,19 @@ function insertSkeleton(i){
    利用モード（LG-13）に関係なく使える。パッケージ名は SPD の本文の 1 行になるので Export にも出る */
 const pkgBtnEl = document.getElementById("pkgbtn");
 const PKG_STORE_KEY = "spd-editor:basePackage";       // 覚えているパッケージ名
-const PKG_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;   // 規約の「英小文字で始まる語を . でつないだもの」
+/* 英字で始まる語を . でつないだもの。規約では英小文字だけだが、jp.kwebs.formEx のように大文字を含むものも
+   Java では書けるので受け取る（v1.31.2） */
+const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$/;
 
 /* 文字列からパッケージ名を取り出す。package 文（ファイル全体でもよい。最初のもの）か、. を含むパッケージ名だけ
-   （1 語だけのものは、変数名などをコピーしていた場合と見分けられないので受け取らない）。形が違えば null */
+   （1 語だけのものは、変数名などをコピーしていた場合と見分けられないので受け取らない。
+   名前だけのときは、System.out などと見分けるため、先頭の語は英小文字で始まるものに限る）。形が違えば null */
 function pkgFromText(text){
   const t = String(text || "");
-  const m = t.match(/^\s*package\s+([\w.]+)\s*;/m);
+  const m = t.match(/^\s*package\s+([\w.]+)\s*(;|$)/m);   // 末尾の ; を含めずにコピーしたものも受け取る
   if (m) return PKG_RE.test(m[1]) ? m[1] : null;
   const p = t.trim();
-  return p.includes(".") && PKG_RE.test(p) ? p : null;
+  return p.includes(".") && /^[a-z]/.test(p) && PKG_RE.test(p) ? p : null;
 }
 
 function loadBasePkg(){ try { return localStorage.getItem(PKG_STORE_KEY) || ""; } catch (e){ return ""; } }
@@ -1515,10 +1518,20 @@ function saveBasePkg(p){ try { localStorage.setItem(PKG_STORE_KEY, p); } catch (
 function doPackage(fromClipboard){
   const saved = loadBasePkg();
   if (!fromClipboard && saved){ putPackage(saved); return; }
-  // 読めない（許可されない・http で開いた など）ときも「無い」として扱う
-  Promise.resolve().then(readClipboardText).then(pkgFromText, () => null).then(p => {
+  // クリックの処理の中で、すぐに読み始める（Import の doPaste と同じ呼び方。v1.31.2）。
+  // Promise の後回し（then の中）で読むと、Eclipse の spdGetClipboardText() やブラウザの readText() が読めないことがある
+  let reading;
+  try { reading = readClipboardText(); } catch (e){ reading = Promise.reject(e); }   // http では navigator.clipboard が無い
+  reading.then(text => {
+    const p = pkgFromText(text);
     if (p){ saveBasePkg(p); putPackage(p); return; }
-    infoEl.textContent = "クリップボードにパッケージ名がありません。package 文をコピーしてから Shift+「パッケージ」を押してください";
+    const head = String(text || "").trim().split(/\r?\n/)[0].slice(0, 40);
+    infoEl.textContent = head
+      ? "クリップボードの「" + head + "」はパッケージ名ではありません。package 文をコピーしてから Shift+「パッケージ」を押してください"
+      : "クリップボードが空です。package 文をコピーしてから Shift+「パッケージ」を押してください";
+  }, () => {
+    infoEl.textContent = "クリップボードを読み取れませんでした（ブラウザが読み取りを許可していません）。"
+                       + "読み取りを許可してから、もう一度 Shift+「パッケージ」を押してください";
   });
 }
 function putPackage(p){
