@@ -90,6 +90,18 @@ svg text{ fill:var(--muted); font-size:11px; }
 .probs .item{ display:inline-flex; gap:4px; align-items:center; padding:1px 4px 1px 8px; border:1px solid var(--line); border-radius:12px; font-size:13px; }
 .probs .item button{ padding:0 6px; border:none; background:none; color:var(--muted); }
 .empty{ color:var(--muted); padding:8px 0; }
+/* コマ送り（写しと保存をたどる） */
+.fbar{ display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:4px 0; }
+.fbar input[type=range]{ flex:1 1 300px; min-width:200px; }
+.fhead{ font-size:13px; margin:4px 0; }
+.fwrap{ display:flex; flex-wrap:wrap; gap:12px; align-items:flex-start; }
+.fwrap pre.body{ flex:0 1 auto; margin:0; }
+.fops{ flex:1 1 360px; min-width:0; max-height:480px; overflow:auto; border:1px solid var(--line); border-radius:4px; }
+.fops td{ font-size:12px; padding:2px 6px; }
+.f-add{ background:rgba(46,139,87,.28); }
+.f-chg{ background:rgba(224,180,58,.40); }
+.f-del{ background:rgba(211,58,44,.30); }
+.flegend span{ padding:0 4px; margin-right:6px; border-radius:2px; }
 </style>
 </head>
 <body>
@@ -122,16 +134,22 @@ svg text{ fill:var(--muted); font-size:11px; }
     <label>🟡 比率が上の値〜 <input type="number" id="setHigh" min="0" step="0.05"> で、</label>
     <label>手戻り（消した文字＋アンドゥ）が最低限の <input type="number" id="setRework" min="0" step="0.5"> % 未満</label>
     <label>作業時間に数えない操作の間隔 <input type="number" id="setIdle" min="1" step="1"> 分超</label>
+    <label>🔴 課題を出した日時 <input type="datetime-local" id="setIssued">（これより前に始めた作業があるファイル）</label>
     <button id="btnReset">初期値に戻す</button>
   </div>
   <div class="probs">
     <b>問題ファイル</b>
     <label class="btn">追加する<input type="file" id="pickProb" multiple accept=".json,.spd,.txt,application/json" hidden></label>
     <span id="probList" class="muted small">なし</span>
+    <label><input type="checkbox" id="setNeedProb"> 🔴 配った問題ファイルから始めていないファイル</label>
   </div>
   <p class="muted small" style="margin:6px 0 0">
     一部を示して残りを作らせる問題では、配った問題（.json、または Export したテキスト）をここに読み込んでください。
     学生が開いた・Import した中身のうち、問題と同じ部分を「問題」として数え、外部に数えません。
+    「配った問題ファイルから始めていない」を選ぶと、ログが問題ファイル（.json）の記録から始まっていないファイルを 🔴 にします。
+    課題を出すときに提出ファイルごとの問題ファイル（タイトルだけでもよい）を配っておけば、前もって用意したファイル（自分のものでも他人のものでも）を開いて作り替えたことが分かります。
+    「課題を出した日時」も同じ目的で、作業を始めた日時がそれより前の回があれば 🔴 にします。問題ファイルを配った課題では、問題ファイルを読み込んでから使ってください（読み込まないと、先生が問題を作った記録が引っかかります）。
+    この 2 つの設定はブラウザに覚えられるので、集計のたびに確かめてください。
   </p>
   <p class="muted small" style="margin:8px 0 0">
     比率＝（打った量＋自分のものの再利用＋スケルトン）÷ 最低限の入力量（問題ファイルがあれば、問題の分を除いた学生が作る分）。単位はボタン 1 回・文字 1 字。
@@ -164,7 +182,7 @@ if (typeof SPD_CORE_VERSION === "undefined"){
 }
 
 /* ===== 設定 ===== */
-const DEFAULTS = { mode: "", skel: true, ext: 20, low: 1.0, high: 1.1, rework: 2, idle: 5 };
+const DEFAULTS = { mode: "", skel: true, ext: 20, low: 1.0, high: 1.1, rework: 2, idle: 5, issued: "", needProb: false };
 const SET_KEY = "spd-log-viewer-settings";
 let settings = Object.assign({}, DEFAULTS);
 try {
@@ -173,7 +191,8 @@ try {
   delete saved.exam;
   Object.assign(settings, saved);
 } catch(e){}
-const setEls = { mode: "setMode", skel: "setSkel", ext: "setExt", low: "setLow", high: "setHigh", rework: "setRework", idle: "setIdle" };
+const setEls = { mode: "setMode", skel: "setSkel", ext: "setExt", low: "setLow", high: "setHigh", rework: "setRework", idle: "setIdle",
+                 issued: "setIssued", needProb: "setNeedProb" };
 function showSettings(){
   for (const k in setEls){
     const el = document.getElementById(setEls[k]);
@@ -184,7 +203,7 @@ function readSettings(){
   for (const k in setEls){
     const el = document.getElementById(setEls[k]);
     if (el.type === "checkbox") settings[k] = el.checked;
-    else if (el.tagName === "SELECT") settings[k] = el.value;
+    else if (el.tagName === "SELECT" || el.type === "datetime-local") settings[k] = el.value;
     else { const v = parseFloat(el.value); if (isFinite(v) && v >= 0) settings[k] = v; }
   }
   try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch(e){}
@@ -457,7 +476,7 @@ function droppedBulk(es){
 function analyze(f){
   const r = { name: f.name, error: null, hasLog: false, logId: null, lang: "", min: U0(), minTotal: 0, viol: [], exam: false, modes: [], modeBad: [],
               typed: U0(), reuse: U0(), skel: U0(), ext: U0(), unk: U0(), given: U0(), split: [], pfx: 0, usedProb: 0, own: 0,
-              del: 0, undo: 0, rework: 0, activeMs: 0, sessions: 0, noLogOpen: false, ide: false,
+              del: 0, undo: 0, rework: 0, activeMs: 0, sessions: 0, noLogOpen: false, ide: false, firstAt: "", fromProb: "",
               checks: [], warnCount: 0, cat: [], entries: [], data: {}, judge: "", reasons: [] };
   let file;
   try { file = parseFile(f.text); }
@@ -525,7 +544,15 @@ function analyze(f){
         }
         break;
       }
-      case "paste": addU(r.reuse, e.units); cat = "reuse"; break;
+      case "paste": {
+        // このログの中で前にコピーしたものの貼り付けだけを再利用とする。別のファイルを開いてコピーし、
+        // 開き直したファイル（問題ファイルなど）に貼り付けたものは、外から持ち込んだものとして数える（エディタの中の貼り付けは
+        // ページを開いている間ファイルをまたいで残るため）。指紋 h の無い古い記録は self で見る
+        const copied = e.h ? es.slice(0, i).some(c => c && c.op === "copy" && c.h === e.h) : e.self !== false;
+        if (copied){ addU(r.reuse, e.units); cat = "reuse"; }
+        else { addU(r.ext, e.units); cat = "ext"; viol(e, "エディタの中の貼り付け（このファイルの記録の中でコピーしたものでない）", e.units); }
+        break;
+      }
       case "import": {
         if (undone.has(i)){ cat = "undone"; break; }
         if (dropped.has(i)){ cat = "dropped"; break; }
@@ -622,6 +649,47 @@ function analyze(f){
     if (chainBad.length) r.modeBad.push("記録の鎖が合わない " + chainBad.length + " 件");
   }
 
+  // 作業の出どころ：前もって用意したファイル（自分のものでも他人のものでも）を開いて作り替えていないか。
+  // ログ付きのファイルを開くと、エディタはそのファイルのログに続けて書くので、
+  //  ・配った問題ファイルから始めていれば、ログの先頭は問題ファイルの記録と同じになる（problemPrefix）
+  //  ・前もって作ったファイルなら、ログの中に課題を出す前の開始（at）が残る
+  {
+    const fs0 = es.find((e, i) => i >= r.pfx && e && e.op === "start");
+    r.firstAt = (fs0 && fs0.at) || "";
+    if (pp) r.fromProb = pp.name;
+    if (settings.needProb){
+      const probLogs = problems.filter(p => p.log);
+      const e0 = es[0] || {};
+      const viaClear = !pp && e0.op === "start" && e0.from === "clear" && probLogs.find(p => p.log.id === e0.prev);
+      if (!probLogs.length)
+        r.checks.push({ s: "na", m: "問題ファイルから始めたかは確かめられない（ログのある問題ファイル（.json）が読み込まれていない）" });
+      else if (pp)
+        r.checks.push({ s: "ok", m: "配った問題ファイル " + pp.name + " から始めている" });
+      else if (viaClear){
+        r.fromProb = viaClear.name + "（全消去）";
+        r.checks.push({ s: "na", m: "問題ファイル " + viaClear.name + " を開いたあと、全消去して始めている（問題の中身は使っていない）" });
+      } else {
+        r.checks.push({ s: "ng", m: "配った問題ファイルから始めていない（ログの先頭がどの問題ファイルの記録とも違う）" });
+        viol(es[0] || { n: 0 }, "配った問題ファイルから始めていない（前もって用意したファイルを開いた疑い）", null);
+        r.modeBad.push("問題ファイルから始めていない");
+      }
+    }
+    const lim = settings.issued ? new Date(settings.issued).getTime() : NaN;
+    if (isFinite(lim)){
+      const early = es.filter((e, i) => i >= r.pfx && e && e.op === "start" && e.at && Date.parse(e.at) < lim);
+      const noAt = es.some((e, i) => i >= r.pfx && e && e.op === "start" && !e.at);
+      if (early.length){
+        viol(early[0], "課題を出す前（" + atText(early[0].at) + "）に始めた作業がある" + (early.length > 1 ? "（" + early.length + " 回）" : ""), null);
+        r.modeBad.push("課題を出す前に始めた作業 " + early.length + " 回");
+        r.checks.push({ s: "ng", m: "課題を出した日時（" + atText(settings.issued) + "）より前に始めた作業がある（" + early.length + " 回。最初は " + atText(early[0].at) + "）" });
+      } else if (noAt){
+        r.checks.push({ s: "na", m: "日時の記録がない開始があるので、課題を出す前に始めていないかは確かめきれない" });
+      } else {
+        r.checks.push({ s: "ok", m: "作業はすべて課題を出した日時（" + atText(settings.issued) + "）より後に始めている" });
+      }
+    }
+  }
+
   r.viol.sort((a, b) => a.n - b.n);
 
   // 比率と判定
@@ -679,6 +747,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const fx = v => v == null ? "—" : v.toFixed(2);
 const pct = v => v == null ? "—" : (v * 100).toFixed(v * 100 < 10 ? 1 : 0) + "%";
 const bc = u => u.btn + " / " + u.chr;
+const atText = a => String(a || "").slice(0, 16).replace("T", " ");
 function fmtTime(ms){
   const m = Math.round(ms / 60000);
   return m < 60 ? m + " 分" : Math.floor(m / 60) + " 時間 " + (m % 60) + " 分";
@@ -852,6 +921,7 @@ function renderDetail(){
   let h = '<h2>' + (JUDGE[r.judge] ? JUDGE[r.judge] + " " : "") + esc(r.name) + "</h2>";
   if (r.error){ sec.innerHTML = h + '<p class="ng">' + esc(r.error) + "</p>"; return; }
   h += '<p class="muted small" style="margin:0">' + (LANG_NAMES[r.lang] || r.lang)
+     + (r.firstAt ? "　作業を始めた日時 " + esc(atText(r.firstAt)) : "") + (r.fromProb ? "　問題ファイル " + esc(r.fromProb) + " から" : "")
      + (r.logId ? "　id " + esc(r.logId) : "") + (r.reasons.length ? "　" + esc(r.reasons.join("／")) : "") + "</p>";
 
   // 要約
@@ -874,6 +944,7 @@ function renderDetail(){
       : '<p class="muted small" style="margin:4px 0">なし（すぐ元に戻したもの・全部消したもの・配った問題と一致する部分は数えない）</p>');
     h += "<h3>整合性の確認</h3><ul class=\"checks\">" + r.checks.map(c => '<li class="' + c.s + '">' + ({ ok: "✓", ng: "⚠", na: "－" }[c.s]) + " " + esc(c.m) + "</li>").join("") + "</ul>";
     h += "<h3>経過</h3>" + graph(r);
+    h += "<h3>コマ送り</h3>" + framesHtml(r);
     // 操作の一覧
     h += '<h3>操作の一覧</h3><label class="small"><input type="checkbox" id="onlyBulk"' + (onlyBulk ? " checked" : "") + "> まとめて入った操作と持ち込みだけ</label>";
     h += '<div class="scroll"><table class="ops"><thead><tr><th class="num">n</th><th class="num">時間</th><th>操作</th><th>内容</th><th class="num">マス</th></tr></thead><tbody>';
@@ -899,12 +970,118 @@ function renderDetail(){
   const ob = document.getElementById("onlyBulk");
   if (ob) ob.onchange = () => { onlyBulk = ob.checked; renderDetail(); };
   sec.querySelectorAll("button[data-sk]").forEach(b => b.onclick = () => { shown[b.dataset.sk] = !shown[b.dataset.sk]; renderDetail(); });
+  if (r.hasLog) bindFrames(r);
+}
+
+/* ===== コマ送り（再生の段階 A。設計 7.5） =====
+   ログに残っている全体の中身（写し・保存・ファイルを開く・IDE で開く・全体の Import・全消去）と、最終解答を
+   コマとして並べ、前のコマとの違いに色を付けて見せる。コマとコマの間の操作は横に一覧で出す。
+   操作をやり直してはいないので、コマの間の細かい動きは一覧で読む（1 操作ずつの再生は段階 B） */
+const frameAt = {};      // ファイル名 → 表示しているコマの番号
+function buildFrames(r){
+  const fs = [];
+  const es = r.entries;
+  for (let i = r.pfx; i < es.length; i++){
+    const e = es[i] || {};
+    let list = null, kind = null;
+    if (e.op === "snap" && e.data){ list = dataList(e.data); kind = "写し"; }
+    else if (e.op === "save" && e.snap){ list = dataList(e.snap); kind = "保存"; }
+    else if ((e.op === "open" || e.op === "eclipse") && Array.isArray(e.body)){ list = e.body; kind = OP_NAME[e.op]; }
+    else if (e.op === "import" && !e.part && Array.isArray(e.body)){ list = e.body; kind = "Import"; }
+    else if (e.op === "clear"){ list = []; kind = "全消去"; }
+    if (list) fs.push({ i, kind, list, e });
+  }
+  fs.push({ i: es.length, kind: "最終解答（ファイルの中身）", list: dataList(r.data || {}), e: null });
+  return fs;
+}
+/* 前のコマとの違いに印を付けたマス目（全角 1 マス。半角は 1 マスに 2 字まで）。W・H はすべてのコマを通した大きさ */
+function frameGrid(cur, prev, W, H){
+  const m = new Map(cur.map(([x, y, v]) => [x + "," + y, unpad(v)]));
+  const p = prev ? new Map(prev.map(([x, y, v]) => [x + "," + y, unpad(v)])) : null;
+  const lines = [];
+  for (let y = 0; y < H; y++){
+    let s = "";
+    for (let x = 0; x < W; x++){
+      const k = x + "," + y, v = m.get(k) || "", pv = p ? p.get(k) || "" : "";
+      let t = !v ? "　" : ([...v].length === 1 && isHalf(v) ? v + " " : v);
+      t = esc(t);
+      if (p && v !== pv) t = '<span class="' + (!pv ? "f-add" : !v ? "f-del" : "f-chg") + '">' + t + "</span>";
+      s += t;
+    }
+    lines.push(s.replace(/(　| )+$/, ""));
+  }
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  return lines.join("\n");
+}
+function diffCount(cur, prev){
+  const m = new Map(cur.map(([x, y, v]) => [x + "," + y, unpad(v)]));
+  const p = new Map((prev || []).map(([x, y, v]) => [x + "," + y, unpad(v)]));
+  let add = 0, chg = 0, del = 0;
+  for (const [k, v] of m){ const pv = p.get(k); if (pv == null || pv === "") { if (v) add++; } else if (pv !== v) chg++; }
+  for (const [k, pv] of p) if (pv && !m.get(k)) del++;
+  return { add, chg, del };
+}
+const fmtT = t => typeof t === "number" ? Math.floor(t / 60000) + ":" + String(Math.floor(t / 1000) % 60).padStart(2, "0") : "";
+function framesHtml(r){
+  const fs = r.frames = buildFrames(r);
+  if (frameAt[r.name] == null || frameAt[r.name] >= fs.length) frameAt[r.name] = 0;
+  return '<p class="muted small" style="margin:0 0 4px">ログに残っている全体の中身（写し・保存・開いた中身・全体の Import・全消去）を順にたどります。'
+    + "写しは 50 操作か 5 分ごとに自動で取られます。前のコマとの違いに色を付け、その間の操作を右に並べます。スライダーを選んで左右の矢印キーでも動かせます。</p>"
+    + '<div class="fbar"><button id="fFirst">最初</button><button id="fPrev">前へ</button>'
+    + '<input type="range" id="fRange" min="0" max="' + (fs.length - 1) + '" value="' + frameAt[r.name] + '" aria-label="コマ">'
+    + '<button id="fNext">次へ</button><button id="fLast">最後</button><span id="fPos" class="small"></span></div>'
+    + '<div class="flegend small muted"><span class="f-add">足した</span><span class="f-chg">変えた</span><span class="f-del">消した</span>（前のコマとの違い）</div>'
+    + '<div id="fView"></div>';
+}
+function bindFrames(r){
+  const fs = r.frames;
+  if (!fs) return;
+  let W = 1, H = 1;
+  for (const f of fs) for (const [x, y] of f.list){ if (x + 1 > W) W = x + 1; if (y + 1 > H) H = y + 1; }
+  const rng = document.getElementById("fRange");
+  const show = k => {
+    k = Math.max(0, Math.min(fs.length - 1, k));
+    frameAt[r.name] = k; rng.value = k;
+    const f = fs[k], pf = k ? fs[k - 1] : null;
+    const from = pf ? pf.i + 1 : r.pfx;
+    const e = f.e;
+    const d = diffCount(f.list, pf ? pf.list : []);
+    document.getElementById("fPos").textContent = (k + 1) + " / " + fs.length;
+    let h = '<div class="fhead"><b>' + esc(f.kind) + "</b>"
+      + (e ? "　n=" + esc(e.n) + "　" + fmtT(e.t) + (e.file ? "　" + esc(e.file) : "") : "")
+      + "　" + f.list.length + " マス　"
+      + '<span class="muted">前のコマから 足した ' + d.add + "・変えた " + d.chg + "・消した " + d.del + "</span></div>";
+    // コマの間の操作（写しは除く）。コマ自体が操作（開く・Import・全消去・保存）なら最後に含める
+    const rows = [];
+    for (let i = from; i <= Math.min(f.i, r.entries.length - 1); i++){
+      const x = r.entries[i] || {};
+      if (x.op === "snap") continue;
+      const cat = r.cat[i];
+      const tag = CAT_NAME[cat] ? ' <span class="tag c-' + cat + '">' + CAT_NAME[cat] + "</span>" : "";
+      rows.push('<tr><td class="num">' + esc(x.n) + '</td><td class="num">' + fmtT(x.t) + "</td><td>" + esc(OP_NAME[x.op] || x.op) + tag
+        + '</td><td class="text">' + opDesc(x) + '</td><td class="num">' + esc(x.cells ?? "") + "</td></tr>");
+    }
+    h += '<div class="fwrap"><pre class="body">' + (f.list.length || pf ? frameGrid(f.list, pf ? pf.list : null, W, H) : '<span class="muted">（空）</span>') + "</pre>"
+      + '<div class="fops"><table class="ops"><thead><tr><th class="num">n</th><th class="num">時間</th><th>操作</th><th>内容</th><th class="num">マス</th></tr></thead><tbody>'
+      + (rows.length ? rows.join("") : '<tr><td colspan="5" class="muted">（前のコマとの間に操作はない）</td></tr>') + "</tbody></table></div></div>";
+    document.getElementById("fView").innerHTML = h;
+    // 経過のグラフにいまのコマの位置を示す
+    const ln = document.getElementById("frameLine");
+    const gx = r.gx && r.gx[Math.min(f.i, r.entries.length - 1)];
+    if (ln){ if (gx != null){ ln.setAttribute("x1", gx); ln.setAttribute("x2", gx); ln.style.display = ""; } else ln.style.display = "none"; }
+  };
+  rng.oninput = () => show(+rng.value);
+  document.getElementById("fFirst").onclick = () => show(0);
+  document.getElementById("fPrev").onclick = () => show(frameAt[r.name] - 1);
+  document.getElementById("fNext").onclick = () => show(frameAt[r.name] + 1);
+  document.getElementById("fLast").onclick = () => show(fs.length - 1);
+  show(frameAt[r.name]);
 }
 
 /* 経過のグラフ：横軸は作業時間（間隔が長いところは詰める）、縦軸はマス数。まとめて入った時点に印 */
 function graph(r){
   const idleMs = settings.idle * 60 * 1000;
-  const pts = [], marks = [], bounds = [];
+  const pts = [], marks = [], bounds = [], xs = {};
   let x = 0, prevT = 0, maxY = 1;
   r.entries.forEach((e, i) => {
     if (i < r.pfx) return;
@@ -913,7 +1090,7 @@ function graph(r){
       const g = e.t - prevT; if (g > 0 && g <= idleMs) x += g; prevT = e.t;
     }
     const y = e.cells || 0; if (y > maxY) maxY = y;
-    pts.push([x, y]);
+    pts.push([x, y]); xs[i] = x;
     const c = r.cat[i];
     if (c === "ext" || c === "skel" || c === "reuse" || c === "cont" || c === "unk" || c === "given") marks.push([x, y, c, e]);
   });
@@ -926,6 +1103,8 @@ function graph(r){
     const X = sx(px).toFixed(1), Y = sy(py).toFixed(1);
     path += i ? "H" + X + "V" + Y : "M" + X + " " + Y;
   });
+  r.gx = {};   // 操作の番号 → 横の位置（コマ送りの縦線に使う）
+  for (const i in xs) r.gx[i] = sx(xs[i]).toFixed(1);
   const color = { ext: "var(--red)", skel: "var(--blue)", reuse: "var(--green)", cont: "var(--gray)", unk: "var(--yellow)", given: "var(--violet)" };
   const ticks = [];
   const stepMin = Math.max(1, Math.ceil(maxX / 60000 / 8));
@@ -939,8 +1118,9 @@ function graph(r){
   s += '<path d="' + path + '" fill="none" stroke="var(--text)" stroke-width="1.5"/>';
   for (const [mx, my, c, e] of marks)
     s += '<circle cx="' + sx(mx).toFixed(1) + '" cy="' + sy(my).toFixed(1) + '" r="4.5" fill="' + color[c] + '"><title>n=' + e.n + " " + (OP_NAME[e.op] || e.op) + "（" + CAT_NAME[c] + "）</title></circle>";
+  s += '<line id="frameLine" x1="0" y1="' + T + '" x2="0" y2="' + sy(0) + '" stroke="var(--accent)" stroke-width="2" style="display:none"/>';
   s += "</svg>";
-  s += '<div class="legend"><span style="--c:var(--red)">外部</span><span style="--c:var(--blue)">スケルトン</span><span style="--c:var(--green)">再利用</span><span style="--c:var(--violet)">問題</span><span style="--c:var(--gray)">自分の続き</span><span style="--c:var(--yellow)">要確認</span><span class="muted" style="--c:transparent">破線は作業の区切り。操作の間隔が ' + settings.idle + " 分を超えたところは詰めている</span></div>";
+  s += '<div class="legend"><span style="--c:var(--red)">外部</span><span style="--c:var(--blue)">スケルトン</span><span style="--c:var(--green)">再利用</span><span style="--c:var(--violet)">問題</span><span style="--c:var(--gray)">自分の続き</span><span style="--c:var(--yellow)">要確認</span><span class="muted" style="--c:transparent">破線は作業の区切り。操作の間隔が ' + settings.idle + " 分を超えたところは詰めている。青い縦線はコマ送りで見ているコマ</span></div>";
   return s;
 }
 
@@ -948,14 +1128,14 @@ function graph(r){
 document.getElementById("btnCsv").onclick = () => {
   const head = ["ファイル", "モード", "判定", "理由", "最低限ボタン", "最低限文字", "入力ボタン", "入力文字", "比率",
     "外部ボタン", "外部文字", "外部の割合（学生の分に対して）", "スケルトンボタン", "スケルトン文字", "問題ボタン", "問題文字", "再利用ボタン", "再利用文字",
-    "消した文字", "アンドゥ", "作業時間（分）", "作業回数", "整合の警告", "決まりに反する持ち込み（件）", "その内容", "ログID"];
+    "消した文字", "アンドゥ", "作業時間（分）", "作業回数", "整合の警告", "決まりに反する持ち込み（件）", "その内容", "作業を始めた日時", "始めた問題ファイル", "ログID"];
   const q = v => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const rows = results.map(r => [r.name, r.modes.map(m => MODE_NAME[m]).join("・"), JUDGE_NAME[r.judge], r.reasons.join("／"), r.min.btn, r.min.chr,
     r.hasLog ? r.typed.btn : "", r.hasLog ? r.typed.chr : "", r.hasLog && r.ratio != null ? r.ratio.toFixed(3) : "",
     r.hasLog ? r.ext.btn : "", r.hasLog ? r.ext.chr : "", r.hasLog && r.extRate != null ? r.extRate.toFixed(3) : "",
     r.hasLog ? r.skel.btn : "", r.hasLog ? r.skel.chr : "", r.hasLog ? r.given.btn : "", r.hasLog ? r.given.chr : "", r.hasLog ? r.reuse.btn : "", r.hasLog ? r.reuse.chr : "",
     r.hasLog ? r.del : "", r.hasLog ? r.undo : "", r.hasLog ? (r.activeMs / 60000).toFixed(1) : "", r.hasLog ? r.sessions : "",
-    r.hasLog ? r.warnCount : "", r.hasLog ? r.viol.length : "", r.viol.map(violText).join("／"), r.logId || ""]);
+    r.hasLog ? r.warnCount : "", r.hasLog ? r.viol.length : "", r.viol.map(violText).join("／"), atText(r.firstAt), r.fromProb, r.logId || ""]);
   const csv = "﻿" + [head, ...rows].map(a => a.map(q).join(",")).join("\r\n") + "\r\n";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
